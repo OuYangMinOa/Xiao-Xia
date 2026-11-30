@@ -8,7 +8,7 @@ import aiofiles
 
 # --- Part 1: 通用、解耦的下載函式 ---
 
-async def download_file(url: str, folder: str = ".", custom_filename: str = ""):
+async def download_file(url: str, folder: str = ".", custom_filename: str = "", proxy: str = None):
     """
     從指定的 URL 非同步下載檔案，並顯示進度條。
     此函式已解耦，會自行建立 HTTP client。
@@ -16,13 +16,14 @@ async def download_file(url: str, folder: str = ".", custom_filename: str = ""):
     :param url: 要下載的檔案 URL
     :param folder: 要儲存檔案的資料夾
     :param custom_filename: (可選) 自訂檔名，如果為空則自動偵測
+    :param proxy: (可選) 走這個代理下載，例如 socks5h://127.0.0.1:1080
     :raises: 下載失敗時會往外丟出例外，呼叫端才知道要走備用方案
     """
     bar = None
     tmp_path = None
     try:
         # 在函式內部建立 client，實現高內聚、低耦合
-        async with httpx.AsyncClient(follow_redirects=True, timeout=60) as client:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=60, proxy=proxy) as client:
             async with client.stream("GET", url) as res:
                 res.raise_for_status()
 
@@ -135,12 +136,17 @@ class YouTubeDownloader:
     # googlevideo 對太大的 Range 請求也會限速，跟 yt-dlp 一樣每段最多 10MB
     CHUNK_BYTES = 10 * 1024 * 1024
 
-    def __init__(self, headers: dict = None):
+    def __init__(self, headers: dict = None, proxy: str = None):
+        """
+        :param proxy: (可選) clipto 和 googlevideo 都走這個代理；
+                      YouTube 會擋 AWS 的 IP，所以伺服器上要經由家裡的電腦下載
+        """
         self.headers = headers or {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
         }
+        self.proxy = proxy
         # 在類別內部維護一個共用的 client，相當於 session 的作用
-        self.client = httpx.AsyncClient(headers=self.headers, timeout=30, follow_redirects=True)
+        self.client = httpx.AsyncClient(headers=self.headers, timeout=30, follow_redirects=True, proxy=proxy)
 
     async def __aenter__(self):
         # 讓這個類別可以被用在 async with 中，自動初始化 client
@@ -199,7 +205,7 @@ class YouTubeDownloader:
         # yt_url 內可能含有 & (?v=xxx&list=...)，不編碼的話會被當成另一個查詢參數
         mp3_url = f"{self.API_URL}/mp3?url={quote(yt_url, safe='')}&csrfToken={csf_token}"
         print(f"正在下載 MP3 檔案: {mp3_url}")
-        file_path = await download_file(mp3_url, folder=download_folder, custom_filename=filename)
+        file_path = await download_file(mp3_url, folder=download_folder, custom_filename=filename, proxy=self.proxy)
 
         # download_file 沒丟例外不代表拿到的就是音檔，再確認一次
         if (not file_path) or (not os.path.isfile(file_path)):

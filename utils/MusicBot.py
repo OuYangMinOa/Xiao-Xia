@@ -342,6 +342,28 @@ class MusicBot:
         self._pos_base  = offset
         self._play_t0   = time.monotonic()
 
+    def _song_path(self, song):
+        """Where `song` is (or will be) cached on the disk."""
+        display_name = str(song[0])
+        # songs cached before the sanitizer existed still live under their raw name
+        if (('/' not in display_name) and (os.sep not in display_name)
+                and os.path.isfile(os.path.join(self.floder, display_name))):
+            return os.path.join(self.floder, display_name)
+        return os.path.join(self.floder, safe_song_filename(display_name))
+
+    async def _skip_uncached(self):
+        """The home PC YouTube downloads go through is off (YT_PROXY is down).
+
+        Drop every queued song that still needs downloading in one go, rather than
+        failing them one by one, and keep playing the ones already cached.
+        """
+        cached  = [each for each in self.queqed if os.path.isfile(self._song_path(each))]
+        skipped = 1 + len(self.queqed) - len(cached)
+        self.queqed = cached
+        logger.error(f"[*] {self.channelid} YouTube proxy {yt_proxy()} is down, skipped {skipped} songs")
+        await self._notice(f"😴 下載 YouTube 用的電腦沒開，跳過 {skipped} 首還沒下載過的歌", seconds=15)
+        await self._next()
+
     async def _next(self):
 
         self.StartCount = False  ##
@@ -370,23 +392,20 @@ class MusicBot:
         logger.info(f"[*] playing  : {self.this_song[0]} in + {self.channelid}")
         this_song_url   = self.this_song[1]
         display_name    = str(self.this_song[0])          # shown in discord
-        this_song_name  = safe_song_filename(display_name) # written to the disk
-
-        # songs cached before the sanitizer existed still live under their raw name
-        if (('/' not in display_name) and (os.sep not in display_name)
-                and os.path.isfile(os.path.join(self.floder, display_name))):
-            this_song_name = display_name
-
-        song_path  = os.path.join(self.floder , this_song_name)
+        song_path       = self._song_path(self.this_song)
+        this_song_name  = os.path.basename(song_path)      # written to the disk
         is_stream  = False   # True when we play a live url instead of a local file
         if ( not os.path.isfile(song_path)):
+            if (await yt_proxy_down()):
+                await self._skip_uncached()
+                return
             # download with yt_download
             if (show_panel):
                 self.ui_status = "downloading"
                 await self.update_panel(move=True)
             is_yt_downloader_succeed = True
             try:
-                async with YouTubeDownloader() as downloader:
+                async with YouTubeDownloader(proxy=yt_proxy()) as downloader:
                     await downloader.download_audio(
                         yt_url = this_song_url,
                         download_folder = self.floder,

@@ -286,3 +286,25 @@ async def test_buttons_are_not_blue(bot):
     green = [c.label for c in board.children if c.style == discord.ButtonStyle.success]
     assert green == ["1"]                                   # only the page you're on
     await mb.kill()
+
+
+@pytest.mark.asyncio
+async def test_proxy_down_skips_uncached_songs_at_once(bot, monkeypatch):
+    # the home PC YouTube downloads go through is off
+    monkeypatch.setattr(my_mb, "yt_proxy_down", lambda: asyncio.sleep(0, True))
+    def no_download(*a, **k):
+        raise AssertionError("should not try to download while the proxy is down")
+    monkeypatch.setattr(my_mb, "YouTubeDownloader", no_download)
+
+    mb = bot
+    mb.queqed = [("New 1", "https://youtu.be/11111111111"),
+                 ("Song A", "https://youtu.be/aaaaaaaaaaa"),
+                 ("New 2", "https://youtu.be/22222222222"),
+                 ("Song B", "https://youtu.be/bbbbbbbbbbb")]
+    await mb._next()
+
+    assert panel_of(mb).title == "Song A"                    # cached songs still play
+    assert [s[0] for s in mb.queqed] == ["Song B"]
+    notices = [m for m in mb.ctx.channel.sent if m.embed and "跳過 2 首" in (m.embed.description or "")]
+    assert len(notices) == 1
+    await mb.kill()
