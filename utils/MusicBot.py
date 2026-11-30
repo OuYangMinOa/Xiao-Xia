@@ -387,7 +387,7 @@ class MusicBot:
             is_yt_downloader_succeed = True
             try:
                 async with YouTubeDownloader() as downloader:
-                    await downloader.download_mp3(
+                    await downloader.download_audio(
                         yt_url = this_song_url,
                         download_folder = self.floder,
                         filename = this_song_name,                    
@@ -399,11 +399,11 @@ class MusicBot:
             if not is_yt_downloader_succeed:
                 logger.info("[*] Youtube Downloader failed, try to use youtube_dl")
                 # download with youtube_dl
-                self.ytl  = {
-                    'format': 'bestaudio/best',
-                    "outtmpl" : f"{song_path}",
-                    'noplaylist': False, 
-                } 
+                self.ytl  = ytdlp_options(
+                    format = 'bestaudio/best',
+                    outtmpl = f"{song_path}",
+                    noplaylist = False,
+                )
                 
                 try:
                     print("[*] downloading ->", this_song_name,"\n")

@@ -35,5 +35,5 @@ dependencies = [
     "spotipy>=2.25.0",
     "testcord>=0.0.1",
     "tqdm>=4.67.1",
-    "yt-dlp>=2025.2.19",
+    "yt-dlp[default,deno]>=2026.8.19",
 ]

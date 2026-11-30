@@ -1,5 +1,5 @@
 import googleapiclient.discovery
-from utils.info     import logger, MUSIC_folder
+from utils.info     import logger, MUSIC_folder, YT_COOKIES
 import os
 import re
 import bs4
@@ -11,6 +11,18 @@ import requests
 import yt_dlp
 from pytube import YouTube, Playlist
 from pip._vendor import requests
+
+
+def ytdlp_options(**options):
+    """yt-dlp options plus the YouTube cookies file when the server has one.
+
+    The JavaScript runtime yt-dlp needs for YouTube (deno) comes from the
+    yt-dlp[default,deno] dependency and is found in the venv automatically.
+    """
+    if os.path.isfile(YT_COOKIES):
+        options['cookiefile'] = YT_COOKIES
+    return options
+
 
 # grab the title of single video
 def get_title(url):
@@ -61,13 +73,13 @@ def grab_playlist(url,maxima_song = 25):
     # logger.info(url)
     try:
         logger.info("[*] Grabbing playlist with yt-dlp")
-        ydl_opts = {
-            'extract_flat': 'in_playlist',
-            'skip_download': True,
-            'noplaylist': False,
-            'quiet': True,
-            'playlistend': maxima_song,
-        }
+        ydl_opts = ytdlp_options(
+            extract_flat = 'in_playlist',
+            skip_download = True,
+            noplaylist = False,
+            quiet = True,
+            playlistend = maxima_song,
+        )
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
         playlist_set = [
