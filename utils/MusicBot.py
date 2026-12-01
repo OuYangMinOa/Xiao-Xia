@@ -1,12 +1,11 @@
 ## music.py
 from utils.GrabYtList import *
-from utils.yt_music_grabber import YouTubeDownloader
 from utils.info     import logger, music_user, sound_user, MUSIC_folder
-from pytube import YouTube
 
 import utils.loudness as loudness
 import utils.pycord_fixes  # noqa: F401  (patches voice before any client connects)
 import utils.music_ui as music_ui
+import utils.yt_relay as yt_relay
 
 
 
@@ -19,13 +18,7 @@ import random
 import html
 import time
 import re
-# import youtube_dl
-import yt_dlp as youtube_dl
 import os
-
-# yt-dlp calls this with keyword args (e.g. before=...); a bare `lambda: ''`
-# raises TypeError there and hides the real download error
-youtube_dl.utils.bug_reports_message = lambda *args, **kwargs: ''
 
 
 # Characters that are illegal in a Windows filename (\ / : * ? " < > |) plus '#',
@@ -352,7 +345,7 @@ class MusicBot:
         return os.path.join(self.floder, safe_song_filename(display_name))
 
     async def _skip_uncached(self):
-        """The home PC YouTube downloads go through is off (YT_PROXY is down).
+        """The home PC YouTube downloads go through is off (yt-relay has no worker).
 
         Drop every queued song that still needs downloading in one go, rather than
         failing them one by one, and keep playing the ones already cached.
@@ -360,7 +353,7 @@ class MusicBot:
         cached  = [each for each in self.queqed if os.path.isfile(self._song_path(each))]
         skipped = 1 + len(self.queqed) - len(cached)
         self.queqed = cached
-        logger.error(f"[*] {self.channelid} YouTube proxy {yt_proxy()} is down, skipped {skipped} songs")
+        logger.error(f"[*] {self.channelid} yt-relay has no worker, skipped {skipped} songs")
         await self._notice(f"😴 下載 YouTube 用的電腦沒開，跳過 {skipped} 首還沒下載過的歌", seconds=15)
         await self._next()
 
@@ -396,95 +389,22 @@ class MusicBot:
         this_song_name  = os.path.basename(song_path)      # written to the disk
         is_stream  = False   # True when we play a live url instead of a local file
         if ( not os.path.isfile(song_path)):
-            if (await yt_proxy_down()):
+            if (await yt_relay.relay_down()):
                 await self._skip_uncached()
                 return
-            # download with yt_download
             if (show_panel):
                 self.ui_status = "downloading"
                 await self.update_panel(move=True)
-            is_yt_downloader_succeed = True
+            # the home PC downloads it through yt-relay (see utils/yt_relay.py)
             try:
-                async with YouTubeDownloader(proxy=yt_proxy()) as downloader:
-                    await downloader.download_audio(
-                        yt_url = this_song_url,
-                        download_folder = self.floder,
-                        filename = this_song_name,                    
-                    )
+                await yt_relay.download_audio(this_song_url, self.floder, this_song_name)
+                logger.info(f"[*] downloaded {this_song_url} -> {song_path}")
             except Exception as e:
-                is_yt_downloader_succeed = False
-                logger.error(f"[*] YouTubeDownloader failed : {e}")
-
-            if not is_yt_downloader_succeed:
-                logger.info("[*] Youtube Downloader failed, try to use youtube_dl")
-                # download with youtube_dl
-                self.ytl  = ytdlp_options(
-                    format = 'bestaudio/best',
-                    outtmpl = f"{song_path}",
-                    noplaylist = False,
-                )
-                
-                try:
-                    print("[*] downloading ->", this_song_name,"\n")
-                    is_live = False   # unknown until extract_info succeeds; still let pytube try
-                    with youtube_dl.YoutubeDL(self.ytl) as ydl:
-                        ydl.cache.remove()
-                        # ydl.download([this_song_url])
-                        info = ydl.extract_info(this_song_url, download=False)
-                        if (not info.get('is_live')):
-                            logger.info(f"[*] Downloading {this_song_url} due to it not a live")
-                            ## download with blocking ...
-                            # ydl.download([this_song_url])
-                            ## download without blocking ...
-                            loop = asyncio.get_event_loop()
-                            await loop.run_in_executor(None, lambda url:ydl.download(url), [this_song_url] )
-                        else:
-                            is_live = True
-                            logger.info(f"[*] {this_song_url} is a live stream")
-                            song_path = info['formats'][0]['url']
-                            is_stream = True
-                    # try:
-                    #     sound = AudioSegment.from_file(song_path)
-                    #     normalized_sound = match_target_amplitude(sound, -20.0)
-                    #     normalized_sound.export(song_path)
-                    # except:
-                    #     pass
-                    logger.info("\n[*] ------------ download successful ------------")
-                except Exception as e:
-                    logger.error(e)
-                    logger.error("[*] ----- error ----- try to use pytube.")
-                    print("[*] redownloaded in 5 second")
-                    try:
-                        print("[*] redownloading ->", this_song_name)
-                        if (not is_live):
-                            # song_path = song_path + ".mp3"
-                            logger.info(f"[*] Download to {song_path}")
-                            # YouTube(this_song_url).streams.filter(only_audio=True).first().download(output_path=self.floder,filename=this_song_name)
-                            loop = asyncio.get_event_loop()
-                            await loop.run_in_executor(None, 
-                                                    lambda x:YouTube(this_song_url
-                                                                        ).streams.filter(only_audio=True
-                                                                                        ).first().download(
-                                                                                            output_path=self.floder,filename=this_song_name) ,
-                                                    None )
-                            logger.info("\n[*] ------------ download successful ------------")
-                        else:
-                            await self._next()
-                            return
-                        # try:
-                        #     sound = AudioSegment.from_file(song_path)
-                        #     normalized_sound = match_target_amplitude(sound, -20.0)
-                        #     normalized_sound.export(song_path)
-                        # except:
-                        #     pass
-
-                    except Exception as e:
-                        logger.info("[*] error heppened again")
-                        logger.info("[*] play next song")
-                        logger.error(e)
-                        await self._notice(f"😩 下載失敗，跳過 {music_ui.shorten(display_name, 80)}")
-                        await self._next()
-                        return
+                logger.error(f"[*] yt-relay failed to download {this_song_url}: {e}")
+                reason = e.reason if isinstance(e, yt_relay.RelayError) else "下載失敗"
+                await self._notice(f"😩 {reason}，跳過 {music_ui.shorten(display_name, 80)}")
+                await self._next()
+                return
         else:
             print("[*] Audio exist " )
 

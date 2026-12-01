@@ -60,14 +60,14 @@ Each `.py` file is loaded as a `bot.load_extension("functions.<name>")` cog at s
 
 ### Utility Modules (`utils/`)
 - **`info.py`** — global state (dicts for `music_user`, `sound_user`, `chat_dict`), file path constants, bot help text, and the shared `logger`
-- **`MusicBot.py`** — `MusicBot` class managing per-channel music queue, download (yt-dlp → pytube fallback), FFmpeg playback, state machine (`0=idle`, `1=playing`, `2=paused`, `3=needs_next`)
+- **`MusicBot.py`** — `MusicBot` class managing per-channel music queue, download (through yt-relay), FFmpeg playback, state machine (`0=idle`, `1=playing`, `2=paused`, `3=needs_next`)
 - **`Chat.py`** — `Chat` class for per-channel conversation with rolling memory (deque of last N messages), backed by `data/message/<channel_id>.txt`
 - **`wesAi.py`** — LLM wrapper (Google Generative AI / Gemini) used for chat responses
 - **`OnMessage.py`** — `on_message` handler: feeds messages to `Chat` and `recomm`
 - **`check.py`** — `StartChecking` background loop (every 30 min) to clean up idle music/sound bots; `EEWLoop` for earthquake early warning via WebSocket streams (TW, JP, FJ regions)
 - **`eew.py`** — `EEW` class: WebSocket client for earthquake early warning data
-- **`GrabYtList.py`** — YouTube playlist/search grabbing (pytube + yt-dlp)
-- **`yt_music_grabber.py`** — `YouTubeDownloader` async downloader
+- **`GrabYtList.py`** — YouTube playlist/search grabbing (yt-relay, then pytube)
+- **`yt_relay.py`** — client for [yt-relay](https://github.com/OuYangMinOa/yt-relay): YouTube refuses the server's AWS IP, so the hub on this host hands downloads to a worker on a home PC. `.env` needs `YT_RELAY_TOKEN` (and `YT_RELAY_URL` if the hub isn't on `http://127.0.0.1:9040`)
 - **`taiwan_map.py`** — map rendering for earthquake alerts (cartopy)
 - **`recomm.py`** — per-guild message recommendation tracking
 
