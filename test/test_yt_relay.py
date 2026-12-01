@@ -15,8 +15,9 @@ class FakeHub:
 
     def __call__(self, request):
         self.requests.append(request)
-        assert request.headers["authorization"] == "Bearer secret"
         path = request.url.path
+        if (request.headers["authorization"] != "Bearer secret"):
+            return httpx.Response(401, json={"error": {"code": "unauthorized", "message": "金鑰不對"}})
         if (path == "/api/workers"):
             return httpx.Response(200, json={"workers": self.workers})
         if (path == "/api/jobs" and request.method == "POST"):
@@ -57,6 +58,18 @@ def test_settings_come_from_env(monkeypatch):
     assert yt_relay._settings()[0] == "http://hub:8080"
 
 
+@pytest.mark.parametrize("token", [None, "", "None"])
+def test_missing_token_is_reported_as_such(monkeypatch, token):
+    if (token is None):
+        monkeypatch.delenv("YT_RELAY_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("YT_RELAY_TOKEN", token)
+    with pytest.raises(yt_relay.RelayError) as error:
+        yt_relay._settings()
+    assert error.value.code == "no_token"
+    assert error.value.reason == "小俠還沒設定 yt-relay 的金鑰"
+
+
 @pytest.mark.asyncio
 async def test_downloads_audio(hub, tmp_path):
     path = await yt_relay.download_audio("https://youtu.be/jNQXAC9IVRw", str(tmp_path / "music"), "Song")
@@ -83,17 +96,40 @@ def test_reads_playlists(hub):
 
 
 @pytest.mark.asyncio
-async def test_relay_down_when_no_worker_downloads_audio(hub, monkeypatch):
-    assert await yt_relay.relay_down() is False
-    hub.workers = [{"name": "old", "kinds": ["info"]}]
-    assert await yt_relay.relay_down() is True
-    hub.workers = []
-    assert await yt_relay.relay_down() is True
+async def test_no_problem_while_a_worker_downloads_audio(hub):
+    assert await yt_relay.relay_problem() is None
 
 
 @pytest.mark.asyncio
-async def test_relay_down_when_the_hub_is_unreachable(monkeypatch):
+@pytest.mark.parametrize("workers", [[], [{"name": "old", "kinds": ["info"]}]])
+async def test_problem_when_no_worker_downloads_audio(hub, workers):
+    hub.workers = workers
+    problem = await yt_relay.relay_problem()
+    assert problem.code == "no_worker"
+    assert problem.reason == "下載 YouTube 用的電腦沒開"
+
+
+@pytest.mark.asyncio
+async def test_problem_when_the_token_is_missing(monkeypatch):
+    monkeypatch.delenv("YT_RELAY_TOKEN", raising=False)
+    assert (await yt_relay.relay_problem()).code == "no_token"
+
+
+@pytest.mark.asyncio
+async def test_problem_when_the_hub_refuses_the_token(hub, monkeypatch):
+    url, headers = "http://hub.test", {"authorization": "Bearer wrong"}
+    monkeypatch.setattr(yt_relay, "_client",
+                        lambda: httpx.AsyncClient(base_url=url, headers=headers, transport=httpx.MockTransport(hub)))
+    problem = await yt_relay.relay_problem()
+    assert problem.code == "unauthorized"
+    assert problem.reason == "小俠的 yt-relay 金鑰不對"
+
+
+@pytest.mark.asyncio
+async def test_problem_when_the_hub_is_unreachable(monkeypatch):
     def refuse(request):
         raise httpx.ConnectError("connection refused")
     monkeypatch.setattr(yt_relay, "_client", lambda: httpx.AsyncClient(base_url="http://hub.test", transport=httpx.MockTransport(refuse)))
-    assert await yt_relay.relay_down() is True
+    problem = await yt_relay.relay_problem()
+    assert problem.code == "unreachable"
+    assert "connection refused" in str(problem)
