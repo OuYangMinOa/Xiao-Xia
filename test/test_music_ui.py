@@ -289,12 +289,12 @@ async def test_buttons_are_not_blue(bot):
 
 
 @pytest.mark.asyncio
-async def test_proxy_down_skips_uncached_songs_at_once(bot, monkeypatch):
+async def test_relay_down_skips_uncached_songs_at_once(bot, monkeypatch):
     # the home PC YouTube downloads go through is off
-    monkeypatch.setattr(my_mb, "yt_proxy_down", lambda: asyncio.sleep(0, True))
+    monkeypatch.setattr(my_mb.yt_relay, "relay_down", lambda: asyncio.sleep(0, True))
     def no_download(*a, **k):
-        raise AssertionError("should not try to download while the proxy is down")
-    monkeypatch.setattr(my_mb, "YouTubeDownloader", no_download)
+        raise AssertionError("should not try to download while no worker is connected")
+    monkeypatch.setattr(my_mb.yt_relay, "download_audio", no_download)
 
     mb = bot
     mb.queqed = [("New 1", "https://youtu.be/11111111111"),
@@ -307,4 +307,30 @@ async def test_proxy_down_skips_uncached_songs_at_once(bot, monkeypatch):
     assert [s[0] for s in mb.queqed] == ["Song B"]
     notices = [m for m in mb.ctx.channel.sent if m.embed and "跳過 2 首" in (m.embed.description or "")]
     assert len(notices) == 1
+    await mb.kill()
+
+
+@pytest.mark.asyncio
+async def test_downloads_uncached_songs_through_the_relay(bot, monkeypatch):
+    monkeypatch.setattr(my_mb.yt_relay, "relay_down", lambda: asyncio.sleep(0, False))
+    downloads = []
+    async def download_audio(url, folder, filename):
+        downloads.append(url)
+        if (url.endswith("11111111111")):
+            raise my_mb.yt_relay.RelayError("age_restricted")
+        with open(f"{folder}/{filename}", "wb") as f:
+            f.write(b"x")
+    monkeypatch.setattr(my_mb.yt_relay, "download_audio", download_audio)
+
+    mb = bot
+    mb.queqed = [("New 1", "https://youtu.be/11111111111"),
+                 ("New 2", "https://youtu.be/22222222222"),
+                 ("Song B", "https://youtu.be/bbbbbbbbbbb")]
+    await mb._next()
+
+    # the first one fails and is skipped with the reason, the second one plays
+    assert downloads == ["https://youtu.be/11111111111", "https://youtu.be/22222222222"]
+    assert panel_of(mb).title == "New 2"
+    notices = [m.embed.description for m in mb.ctx.channel.sent if m.embed and "跳過" in (m.embed.description or "")]
+    assert notices == ["😩 有年齡限制，跳過 New 1"]
     await mb.kill()

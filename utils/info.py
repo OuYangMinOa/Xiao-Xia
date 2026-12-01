@@ -24,7 +24,6 @@ Download_folder = "data/download"
 ALERT_CHANNEL   = "data/alert_channel.txt"
 # cookies.txt exported from a browser logged in to YouTube (gitignored by /data/*.txt);
 # the server's datacenter IP gets "Sign in to confirm you're not a bot" without it
-YT_COOKIES      = os.getenv("YTDLP_COOKIES", "data/youtube_cookies.txt")
 EARTHQUAKE_FIG  = "data/eew_fig.png"
 
 HELPZHTW = """**音樂**

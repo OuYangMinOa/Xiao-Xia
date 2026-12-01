@@ -1,5 +1,5 @@
 import googleapiclient.discovery
-from utils.info     import logger, MUSIC_folder, YT_COOKIES
+from utils.info     import logger, MUSIC_folder
 from urllib.parse   import urlparse
 import asyncio
 import os
@@ -10,57 +10,10 @@ import spotipy
 from spotipy.oauth2 import SpotifyClientCredentials, SpotifyOAuth
 import requests
 
-import yt_dlp
 from pytube import YouTube, Playlist
 from pip._vendor import requests
 
-
-def yt_proxy():
-    """Proxy every YouTube download goes through (env YT_PROXY), or None.
-
-    YouTube refuses the server's AWS IP, so downloads leave through a home PC
-    that keeps a reverse SOCKS tunnel open (tools/yt_tunnel.ps1). Read at call
-    time because .env is loaded after this module is imported.
-    """
-    return os.getenv('YT_PROXY') or None
-
-
-async def yt_proxy_down():
-    """True when YT_PROXY is set but nothing answers on it (the home PC is off)."""
-    proxy = yt_proxy()
-    if (not proxy):
-        return False
-    parsed = urlparse(proxy)
-    writer = None
-    try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(parsed.hostname, parsed.port or 1080), 3)
-        if (not parsed.scheme.startswith('socks5')):
-            return False
-        # With ssh -R the server only relays the connection and the home PC answers
-        # the SOCKS greeting, so this also catches a tunnel the server still listens
-        # on after the PC went to sleep.
-        writer.write(b'\x05\x01\x00')
-        await writer.drain()
-        return (await asyncio.wait_for(reader.readexactly(2), 3)) != b'\x05\x00'
-    except (OSError, EOFError, asyncio.TimeoutError):
-        return True
-    finally:
-        if (writer is not None):
-            writer.close()
-
-
-def ytdlp_options(**options):
-    """yt-dlp options plus the YouTube proxy and cookies file when the server has them.
-
-    The JavaScript runtime yt-dlp needs for YouTube (deno) comes from the
-    yt-dlp[default,deno] dependency and is found in the venv automatically.
-    """
-    if (proxy := yt_proxy()):
-        options['proxy'] = proxy
-    if os.path.isfile(YT_COOKIES):
-        options['cookiefile'] = YT_COOKIES
-    return options
+import utils.yt_relay as yt_relay
 
 
 # grab the title of single video
@@ -111,26 +64,14 @@ def grab_playlist(url,maxima_song = 25):
     """
     # logger.info(url)
     try:
-        logger.info("[*] Grabbing playlist with yt-dlp")
-        ydl_opts = ytdlp_options(
-            extract_flat = 'in_playlist',
-            skip_download = True,
-            noplaylist = False,
-            quiet = True,
-            playlistend = maxima_song,
-        )
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-        playlist_set = [
-            (entry.get('title') or entry['id'], f"https://www.youtube.com/watch?v={entry['id']}")
-            for entry in (info.get('entries') or [])
-            if entry and entry.get('id')
-        ][:maxima_song]
+        # read on the home PC through yt-relay: YouTube refuses the server's IP
+        logger.info("[*] Grabbing playlist with yt-relay")
+        playlist_set = yt_relay.playlist(url, maxima_song)
         if playlist_set:
             return playlist_set
-        logger.error(f"[*] yt-dlp got an empty playlist from {url}")
+        logger.error(f"[*] yt-relay got an empty playlist from {url}")
     except Exception as e:
-        logger.error(f"[*] yt-dlp faild to grab {url} yt playlist: {e}")
+        logger.error(f"[*] yt-relay faild to grab {url} yt playlist: {e}")
 
     try:
         logger.info("[*] Grabbing playlist with pytube")
