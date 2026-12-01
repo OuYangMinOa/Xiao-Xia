@@ -24,6 +24,9 @@ POLL_SECONDS = 50
 # what to tell the channel when a song can't be downloaded
 REASONS = {
     "no_worker"      : "下載 YouTube 用的電腦沒開",
+    "no_token"       : "小俠還沒設定 yt-relay 的金鑰",
+    "unauthorized"   : "小俠的 yt-relay 金鑰不對",
+    "unreachable"    : "連不到 yt-relay",
     "blocked"        : "YouTube 暫時擋下了下載",
     "age_restricted" : "有年齡限制",
     "unavailable"    : "影片不存在或不公開",
@@ -47,8 +50,11 @@ class RelayError(Exception):
 
 
 def _settings():
+    """(hub url, headers); raises RelayError("no_token") when .env has no key, instead of sending an empty one."""
     url   = (os.getenv("YT_RELAY_URL") or DEFAULT_URL).rstrip("/")
-    token = os.getenv("YT_RELAY_TOKEN") or ""
+    token = (os.getenv("YT_RELAY_TOKEN") or "").strip()
+    if (token in ("", "None")):    # .env_example ships YT_RELAY_TOKEN=None
+        raise RelayError("no_token", "YT_RELAY_TOKEN is not set in .env")
     return url, {"authorization": f"Bearer {token}"}
 
 
@@ -91,14 +97,27 @@ async def _run(client, body):
     return _finished(job)
 
 
-async def relay_down():
-    """True when no worker that downloads audio is connected (the home PC is off) or the hub is unreachable."""
+async def relay_problem():
+    """None when a worker that downloads audio is connected; otherwise a RelayError saying why
+    songs can't be downloaded right now:
+
+    no_token      YT_RELAY_TOKEN is missing from .env
+    unauthorized  the hub doesn't know that key
+    unreachable   the hub isn't running
+    no_worker     no home PC is connected (or none of them downloads audio)
+    """
     try:
         async with _client() as client:
             data = _json(await client.get("/api/workers", timeout=5))
-    except (httpx.HTTPError, RelayError, ValueError):
-        return True
-    return not any("audio" in worker.get("kinds", []) for worker in data.get("workers", []))
+    except RelayError as e:
+        return e
+    except httpx.HTTPError as e:
+        return RelayError("unreachable", f"{type(e).__name__}: {e}")
+    except ValueError as e:
+        return RelayError("failed", f"bad answer from the hub: {e}")
+    if not any("audio" in worker.get("kinds", []) for worker in data.get("workers", [])):
+        return RelayError("no_worker")
+    return None
 
 
 async def download_audio(url, folder, filename):

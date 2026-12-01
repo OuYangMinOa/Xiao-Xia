@@ -344,8 +344,9 @@ class MusicBot:
             return os.path.join(self.floder, display_name)
         return os.path.join(self.floder, safe_song_filename(display_name))
 
-    async def _skip_uncached(self):
-        """The home PC YouTube downloads go through is off (yt-relay has no worker).
+    async def _skip_uncached(self, problem):
+        """Nothing can be downloaded right now: `problem` (a yt_relay.RelayError) says why,
+        usually that the home PC YouTube downloads go through is off.
 
         Drop every queued song that still needs downloading in one go, rather than
         failing them one by one, and keep playing the ones already cached.
@@ -353,8 +354,9 @@ class MusicBot:
         cached  = [each for each in self.queqed if os.path.isfile(self._song_path(each))]
         skipped = 1 + len(self.queqed) - len(cached)
         self.queqed = cached
-        logger.error(f"[*] {self.channelid} yt-relay has no worker, skipped {skipped} songs")
-        await self._notice(f"😴 下載 YouTube 用的電腦沒開，跳過 {skipped} 首還沒下載過的歌", seconds=15)
+        logger.error(f"[*] {self.channelid} yt-relay can't download ({problem}), skipped {skipped} songs")
+        emoji = "😴" if problem.code == "no_worker" else "😩"
+        await self._notice(f"{emoji} {problem.reason}，跳過 {skipped} 首還沒下載過的歌", seconds=15)
         await self._next()
 
     async def _next(self):
@@ -389,8 +391,9 @@ class MusicBot:
         this_song_name  = os.path.basename(song_path)      # written to the disk
         is_stream  = False   # True when we play a live url instead of a local file
         if ( not os.path.isfile(song_path)):
-            if (await yt_relay.relay_down()):
-                await self._skip_uncached()
+            problem = await yt_relay.relay_problem()
+            if (problem):
+                await self._skip_uncached(problem)
                 return
             if (show_panel):
                 self.ui_status = "downloading"

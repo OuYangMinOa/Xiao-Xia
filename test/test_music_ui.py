@@ -289,9 +289,9 @@ async def test_buttons_are_not_blue(bot):
 
 
 @pytest.mark.asyncio
-async def test_relay_down_skips_uncached_songs_at_once(bot, monkeypatch):
+async def test_relay_problem_skips_uncached_songs_at_once(bot, monkeypatch):
     # the home PC YouTube downloads go through is off
-    monkeypatch.setattr(my_mb.yt_relay, "relay_down", lambda: asyncio.sleep(0, True))
+    monkeypatch.setattr(my_mb.yt_relay, "relay_problem", lambda: asyncio.sleep(0, my_mb.yt_relay.RelayError("no_worker")))
     def no_download(*a, **k):
         raise AssertionError("should not try to download while no worker is connected")
     monkeypatch.setattr(my_mb.yt_relay, "download_audio", no_download)
@@ -305,14 +305,14 @@ async def test_relay_down_skips_uncached_songs_at_once(bot, monkeypatch):
 
     assert panel_of(mb).title == "Song A"                    # cached songs still play
     assert [s[0] for s in mb.queqed] == ["Song B"]
-    notices = [m for m in mb.ctx.channel.sent if m.embed and "跳過 2 首" in (m.embed.description or "")]
-    assert len(notices) == 1
+    notices = [m.embed.description for m in mb.ctx.channel.sent if m.embed and "跳過 2 首" in (m.embed.description or "")]
+    assert notices == ["😴 下載 YouTube 用的電腦沒開，跳過 2 首還沒下載過的歌"]
     await mb.kill()
 
 
 @pytest.mark.asyncio
 async def test_downloads_uncached_songs_through_the_relay(bot, monkeypatch):
-    monkeypatch.setattr(my_mb.yt_relay, "relay_down", lambda: asyncio.sleep(0, False))
+    monkeypatch.setattr(my_mb.yt_relay, "relay_problem", lambda: asyncio.sleep(0, None))
     downloads = []
     async def download_audio(url, folder, filename):
         downloads.append(url)
